@@ -1,6 +1,8 @@
 import { z } from "zod";
 import axios from "axios";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import express from "express";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 // Helper to create OpenProject API client from config or env, never throws
 function getOpenProjectApi(config) {
     const OPENPROJECT_API_KEY = config?.OPENPROJECT_API_KEY || process.env.OPENPROJECT_API_KEY;
@@ -447,8 +449,11 @@ export const setupMCPServer = () => {
         lockVersion: z.number().describe("The lockVersion of the task (obtained from a GET request)"),
         subject: z.string().optional().describe("New subject/title for the task"),
         description: z.string().optional().describe("New description for the task (provide as raw text)"),
+        status: z.string().optional().describe("Status href for the task (e.g., /api/v3/statuses/1 for New, /api/v3/statuses/7 for Closed)"),
+        priority: z.string().optional().describe("Priority href for the task (e.g., /api/v3/priorities/8 for Default)"),
+        assignee: z.string().nullable().optional().describe("Assignee href for the task (e.g., /api/v3/users/5) or null to unassign"),
     }, async (params, context) => {
-        const { taskId, lockVersion, subject, description } = params;
+        const { taskId, lockVersion, subject, description, status, priority, assignee } = params;
         const openProjectApi = getOpenProjectApi(context?.config);
         if (!openProjectApi) {
             return {
@@ -465,6 +470,16 @@ export const setupMCPServer = () => {
             updatePayload.subject = subject;
         if (description)
             updatePayload.description = { raw: description };
+        // Build _links for status, priority, and assignee
+        const links = {};
+        if (status)
+            links.status = { href: status };
+        if (priority)
+            links.priority = { href: priority };
+        if (assignee !== undefined)
+            links.assignee = assignee === null ? { href: null } : { href: assignee };
+        if (Object.keys(links).length > 0)
+            updatePayload._links = links;
         if (Object.keys(updatePayload).filter(k => k !== 'lockVersion').length === 0) {
             return {
                 content: [
@@ -600,3 +615,20 @@ export const setupMCPServer = () => {
     });
     return server;
 };
+const app = express();
+app.use(express.json());
+const mcpServer = setupMCPServer();
+const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+// Connect the MCP server to the transport
+mcpServer.connect(transport);
+// Mount the MCP server at /mcp
+app.all("/mcp", (req, res) => {
+    // Pass the parsed body if available (for POST)
+    transport.handleRequest(req, res, req.body);
+});
+// Health check endpoint
+app.get("/", (_req, res) => res.send("MCP OpenProject server is running!"));
+const PORT = process.env.PORT || 8000;
+app.listen(PORT, () => {
+    console.log(`MCP server running on port ${PORT}`);
+});
