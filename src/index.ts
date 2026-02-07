@@ -517,9 +517,12 @@ export const setupMCPServer = (): McpServer => {
       lockVersion: z.number().describe("The lockVersion of the task (obtained from a GET request)"),
       subject: z.string().optional().describe("New subject/title for the task"),
       description: z.string().optional().describe("New description for the task (provide as raw text)"),
+      status: z.string().optional().describe("Status href for the task (e.g., /api/v3/statuses/1 for New, /api/v3/statuses/7 for Closed)"),
+      priority: z.string().optional().describe("Priority href for the task (e.g., /api/v3/priorities/8 for Default)"),
+      assignee: z.string().nullable().optional().describe("Assignee href for the task (e.g., /api/v3/users/5) or null to unassign"),
     },
     async (params, context: any): Promise<CallToolResult> => {
-      const { taskId, lockVersion, subject, description } = params;
+      const { taskId, lockVersion, subject, description, status, priority, assignee } = params;
       const openProjectApi = getOpenProjectApi(context?.config);
       if (!openProjectApi) {
         return {
@@ -534,6 +537,14 @@ export const setupMCPServer = (): McpServer => {
       const updatePayload: any = { lockVersion };
       if (subject) updatePayload.subject = subject;
       if (description) updatePayload.description = { raw: description };
+
+      // Build _links for status, priority, and assignee
+      const links: any = {};
+      if (status) links.status = { href: status };
+      if (priority) links.priority = { href: priority };
+      if (assignee !== undefined) links.assignee = assignee === null ? { href: null } : { href: assignee };
+      if (Object.keys(links).length > 0) updatePayload._links = links;
+
       if (Object.keys(updatePayload).filter(k => k !== 'lockVersion').length === 0) {
          return {
           content: [
